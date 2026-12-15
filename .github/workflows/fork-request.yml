@@ -76,7 +76,7 @@ jobs:
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "{\"channel\":\"#github_management\",\"text\":\"🔀 *New fork request requires approval*\n\n*Repo:* \`$UP_OWNER/$UP_REPO\` → \`spacetelescope/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Reason:* $REASON\n*Issue:* $ISSUE_URL\n\n*To approve or deny:* $APPROVE_URL\nClick \\\"Review deployments\\\", select \`fork-approval\`, then Approve or Reject.\"}"
+            --data "{\"channel\":\"#github_management\",\"text\":\"🔀 *New fork request requires approval*\n\n*Repo:* \`$UP_OWNER/$UP_REPO\` → \`spacetelescope/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Reason:* $REASON\n*Issue:* $ISSUE_URL\n\n*To approve or deny:* $APPROVE_URL\nClick \\\"Review deployments\\\", select \`fork-approval\`, then Approve or Reject.\n\n_Spacetelescope org administrators are responsible for reviewing this request._\"}"
 
   fork:
     needs: validate
