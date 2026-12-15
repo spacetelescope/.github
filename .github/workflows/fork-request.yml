@@ -46,10 +46,17 @@ jobs:
             const [, owner, repo] = p;
             const deny = process.env.DENY_OWNERS.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
             if (deny.includes(owner.toLowerCase())) return fail(`Owner ${owner} is not permitted.`);
-            const { data } = await github.rest.repos.get({ owner, repo });
-            if (data.private) return fail('Upstream must be a public repository.');
+            let repoData;
+            try {
+              const { data } = await github.rest.repos.get({ owner, repo });
+              repoData = data;
+            } catch (e) {
+              if (e.status === 404) return fail(`Repository ${owner}/${repo} was not found or is not publicly accessible.`);
+              throw e;
+            }
+            if (repoData.private) return fail('Upstream must be a public repository.');
             const allow = process.env.LICENSE_ALLOWLIST.split(',');
-            const lic = data.license && data.license.key;
+            const lic = repoData.license && repoData.license.key;
             if (!lic || !allow.includes(lic)) return fail(`License "${lic || 'none'}" is not on the allowlist.`);
             try {
               await github.rest.repos.get({ owner: process.env.TARGET_ORG, repo });
@@ -91,13 +98,18 @@ jobs:
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
             --data "{\"channel\":\"#github_administration\",\"text\":\"🔀 Fork request pending approval\n*Repo:* \`$UP_OWNER/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Issue:* $ISSUE_URL\"}"
-          EXTRA=""
-          [ -n "$MAINTENANCE" ] && EXTRA="${EXTRA}\n*Maintenance plan:* $MAINTENANCE"
-          [ -n "$DURATION" ] && EXTRA="${EXTRA}\n*Expected duration:* $DURATION"
+          # Build the management notification text with actual newlines, then use jq to
+          # safely serialize it — this handles quotes and newlines in user-supplied fields.
+          MGMT_TEXT=$(printf '🔀 *New fork request requires approval*\n\n*Repo:* `%s/%s` → `spacetelescope/%s`\n*Requested by:* %s\n*License:* `%s` ✅\n*Reason:* %s' \
+            "$UP_OWNER" "$UP_REPO" "$UP_REPO" "$REQUESTER" "$LICENSE" "$REASON")
+          [ -n "$MAINTENANCE" ] && MGMT_TEXT=$(printf '%s\n*Maintenance plan:* %s' "$MGMT_TEXT" "$MAINTENANCE")
+          [ -n "$DURATION" ]    && MGMT_TEXT=$(printf '%s\n*Expected duration:* %s' "$MGMT_TEXT" "$DURATION")
+          MGMT_TEXT=$(printf '%s\n*Issue:* %s\n\n*To approve or deny:* %s\nClick "Review deployments", select `fork-approval`, then Approve or Reject. Please leave a brief comment when approving or rejecting — it will be recorded on the issue.\n\n_Spacetelescope org administrators are responsible for reviewing this request._' \
+            "$MGMT_TEXT" "$ISSUE_URL" "$APPROVE_URL")
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "{\"channel\":\"#github_management\",\"text\":\"🔀 *New fork request requires approval*\n\n*Repo:* \`$UP_OWNER/$UP_REPO\` → \`spacetelescope/$UP_REPO\`\n*Requested by:* $REQUESTER\n*License:* \`$LICENSE\` ✅\n*Reason:* $REASON${EXTRA}\n*Issue:* $ISSUE_URL\n\n*To approve or deny:* $APPROVE_URL\nClick \\\"Review deployments\\\", select \`fork-approval\`, then Approve or Reject. Please leave a brief comment when approving or rejecting — it will be recorded on the issue.\n\n_Spacetelescope org administrators are responsible for reviewing this request._\"}"
+            --data "$(jq -cn --arg channel "#github_management" --arg text "$MGMT_TEXT" '{channel: $channel, text: $text}')"
 
   fork:
     needs: validate
