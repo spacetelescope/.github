@@ -20,6 +20,7 @@ jobs:
     outputs:
       owner: ${{ steps.check.outputs.owner }}
       repo: ${{ steps.check.outputs.repo }}
+      reason: ${{ steps.check.outputs.reason }}
     steps:
       - id: check
         uses: actions/github-script@v7
@@ -51,8 +52,11 @@ jobs:
             } catch (e) {
               if (e.status !== 404) throw e;
             }
+            const reasonMatch = body.match(/### Reason\s+([\s\S]+?)(?:\n###|$)/);
+            const reason = reasonMatch ? reasonMatch[1].trim() : 'No reason provided';
             core.setOutput('owner', owner);
             core.setOutput('repo', repo);
+            core.setOutput('reason', reason);
 
       - name: Notify Slack — review pending
         if: success()
@@ -62,11 +66,17 @@ jobs:
           REQUESTER: ${{ github.event.issue.user.login }}
           UP_OWNER: ${{ steps.check.outputs.owner }}
           UP_REPO: ${{ steps.check.outputs.repo }}
+          REASON: ${{ steps.check.outputs.reason }}
+          APPROVE_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
             --data "{\"channel\":\"#github_administration\",\"text\":\"🔀 Fork request pending approval\n*Repo:* \`$UP_OWNER/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Issue:* $ISSUE_URL\"}"
+          curl -s -X POST "https://slack.com/api/chat.postMessage" \
+            -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+            -H "Content-type: application/json" \
+            --data "{\"channel\":\"#github_management\",\"text\":\"🔀 *New fork request requires approval*\n\n*Repo:* \`$UP_OWNER/$UP_REPO\` → \`spacetelescope/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Reason:* $REASON\n*Issue:* $ISSUE_URL\n\n*To approve or deny:* $APPROVE_URL\nClick \\\"Review deployments\\\", select \`fork-approval\`, then Approve or Reject.\"}"
 
   fork:
     needs: validate
