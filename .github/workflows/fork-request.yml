@@ -1,0 +1,110 @@
+name: Fork request
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+  contents: read
+
+env:
+  TARGET_ORG: spacetelescope
+  LICENSE_ALLOWLIST: "mit,apache-2.0,bsd-2-clause,bsd-3-clause,isc"
+  DENY_OWNERS: ""                            # comma-separated upstream owners to refuse
+
+jobs:
+  validate:
+    if: contains(github.event.issue.labels.*.name, 'fork-request')
+    runs-on: ubuntu-latest
+    outputs:
+      owner: ${{ steps.check.outputs.owner }}
+      repo: ${{ steps.check.outputs.repo }}
+    steps:
+      - id: check
+        uses: actions/github-script@v7
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}   # via env, never interpolated into code
+        with:
+          script: |
+            const body = process.env.ISSUE_BODY || '';
+            const m = body.match(/### Upstream repository\s+(\S+)/);
+            const url = m && m[1];
+            const p = url && url.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+            const fail = async (msg) => {
+              await github.rest.issues.createComment({...context.repo, issue_number: context.issue.number, body: `❌ ${msg}`});
+              await github.rest.issues.update({...context.repo, issue_number: context.issue.number, state: 'closed', state_reason: 'not_planned'});
+              core.setFailed(msg);
+            };
+            if (!p) return fail('Upstream must be a https://github.com/owner/repo URL.');
+            const [, owner, repo] = p;
+            const deny = process.env.DENY_OWNERS.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+            if (deny.includes(owner.toLowerCase())) return fail(`Owner ${owner} is not permitted.`);
+            const { data } = await github.rest.repos.get({ owner, repo });
+            if (data.private) return fail('Upstream must be a public repository.');
+            const allow = process.env.LICENSE_ALLOWLIST.split(',');
+            const lic = data.license && data.license.key;
+            if (!lic || !allow.includes(lic)) return fail(`License "${lic || 'none'}" is not on the allowlist.`);
+            try {
+              await github.rest.repos.get({ owner: process.env.TARGET_ORG, repo });
+              return fail(`${process.env.TARGET_ORG}/${repo} already exists.`);
+            } catch (e) {
+              if (e.status !== 404) throw e;
+            }
+            core.setOutput('owner', owner);
+            core.setOutput('repo', repo);
+
+      - name: Notify Slack — review pending
+        if: success()
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          REQUESTER: ${{ github.event.issue.user.login }}
+          UP_OWNER: ${{ steps.check.outputs.owner }}
+          UP_REPO: ${{ steps.check.outputs.repo }}
+        run: |
+          curl -s -X POST "https://slack.com/api/chat.postMessage" \
+            -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+            -H "Content-type: application/json" \
+            --data "{\"channel\":\"#github_administration\",\"text\":\"🔀 Fork request pending approval\n*Repo:* \`$UP_OWNER/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Issue:* $ISSUE_URL\"}"
+
+  fork:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: fork-approval        # required reviewers on this environment gate the job
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.FORK_APP_ID }}
+          private-key: ${{ secrets.FORK_APP_PRIVATE_KEY }}
+          owner: ${{ env.TARGET_ORG }}
+
+      - name: Fork upstream into the org
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          UP_OWNER: ${{ needs.validate.outputs.owner }}
+          UP_REPO: ${{ needs.validate.outputs.repo }}
+        run: |
+          gh api -X POST "repos/$UP_OWNER/$UP_REPO/forks" \
+            -f organization="$TARGET_ORG" -F default_branch_only=true
+
+      - name: Report and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UP_REPO: ${{ needs.validate.outputs.repo }}
+        run: |
+          gh issue comment ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY" \
+            --body "✅ Approved. Fork created: https://github.com/$TARGET_ORG/$UP_REPO"
+          gh issue close ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY"
+
+      - name: Notify Slack — fork created
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          UP_OWNER: ${{ needs.validate.outputs.owner }}
+          UP_REPO: ${{ needs.validate.outputs.repo }}
+        run: |
+          curl -s -X POST "https://slack.com/api/chat.postMessage" \
+            -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+            -H "Content-type: application/json" \
+            --data "{\"channel\":\"#github_administration\",\"text\":\"✅ Fork approved and created: https://github.com/spacetelescope/$UP_REPO (from \`$UP_OWNER/$UP_REPO\`)\"}"
