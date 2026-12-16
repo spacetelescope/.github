@@ -160,14 +160,10 @@ jobs:
             --jq '.[0].user.login // "unknown"')
           APPROVAL_COMMENT=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
             --jq '.[0].comment // ""')
-          BODY="✅ Approved by @${APPROVER}. Fork created: https://github.com/$TARGET_ORG/$UP_REPO
-
-**Access granted:** Superusers (admin), stsci-staff (pull), requester (admin).
-**⚠️ GitHub Actions are disabled by default.** Re-enable them deliberately once upstream workflows have been reviewed and are safe to run."
+          BODY=$(printf '✅ Approved by @%s. Fork created: https://github.com/%s/%s\n\n**Access granted:** Superusers (admin), stsci-staff (pull), requester (admin).\n**⚠️ GitHub Actions are disabled by default.** Re-enable them deliberately once upstream workflows have been reviewed and are safe to run.' \
+            "$APPROVER" "$TARGET_ORG" "$UP_REPO")
           if [ -n "$APPROVAL_COMMENT" ]; then
-            BODY="${BODY}
-
-> **Reviewer note:** ${APPROVAL_COMMENT}"
+            BODY=$(printf '%s\n\n> **Reviewer note:** %s' "$BODY" "$APPROVAL_COMMENT")
           fi
           gh issue comment ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY" \
             --body "$BODY"
