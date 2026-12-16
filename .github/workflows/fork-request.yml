@@ -46,7 +46,7 @@ jobs:
             const p = url && url.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
             const notifyRequester = async (msg) => {
               if (!slackUserId || !process.env.SLACK_BOT_TOKEN) return;
-              await fetch('https://slack.com/api/chat.postMessage', {
+              const res = await fetch('https://slack.com/api/chat.postMessage', {
                 method: 'POST',
                 headers: {
                   'Authorization': `Bearer ${process.env.SLACK_BOT_TOKEN}`,
@@ -57,6 +57,12 @@ jobs:
                   text: `❌ Your fork request${url ? ` for \`${url}\`` : ''} was denied: ${msg}\n\nQuestions? Please submit a STARS ticket.`,
                 }),
               });
+              // Slack returns HTTP 200 even on failure, with ok:false and an error code
+              // in the body — check both so a bad token or DM failure isn't silent.
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok || !data.ok) {
+                core.warning(`Slack DM to requester failed: HTTP ${res.status}, error=${data.error || 'unknown'}`);
+              }
             };
             const fail = async (msg) => {
               await github.rest.issues.createComment({...context.repo, issue_number: context.issue.number, body: `❌ ${msg}\n\nQuestions? Please submit a STARS ticket.`});
