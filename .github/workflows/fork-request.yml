@@ -13,6 +13,7 @@ env:
   TARGET_ORG: spacetelescope
   LICENSE_ALLOWLIST: "mit,apache-2.0,bsd-2-clause,bsd-3-clause,isc"
   DENY_OWNERS: ""                            # comma-separated upstream owners to refuse
+  FORK_BOT_LOGIN: stsci-adm                  # GitHub account Commander's GITHUB_TOKEN authenticates as
 
 jobs:
   validate:
@@ -31,15 +32,47 @@ jobs:
         uses: actions/github-script@v7
         env:
           ISSUE_BODY: ${{ github.event.issue.body }}   # via env, never interpolated into code
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
         with:
           script: |
             const body = process.env.ISSUE_BODY || '';
+            // Parsed up front so fail() can always DM the requester, no matter which
+            // check below trips first. Only trust the embedded ID when the issue was
+            // actually created by Commander's own GitHub account — the issue template
+            // has free-text fields, so anyone opening an issue directly could otherwise
+            // stuff a fake hidden comment into Reason/Maintenance plan to redirect DMs.
+            const isFromBot = context.payload.issue.user.login === process.env.FORK_BOT_LOGIN;
+            const metaMatch = isFromBot ? body.match(/<!--\s*bot:slack_user_id=(\S+)\s*-->/) : null;
+            const slackUserId = metaMatch ? metaMatch[1] : '';
+            core.setOutput('slack_user_id', slackUserId);
+
             const m = body.match(/### Upstream repository\s+(\S+)/);
             const url = m && m[1];
             const p = url && url.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+            const notifyRequester = async (msg) => {
+              if (!slackUserId || !process.env.SLACK_BOT_TOKEN) return;
+              const res = await fetch('https://slack.com/api/chat.postMessage', {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${process.env.SLACK_BOT_TOKEN}`,
+                  'Content-type': 'application/json',
+                },
+                body: JSON.stringify({
+                  channel: slackUserId,
+                  text: `❌ Your fork request${url ? ` for \`${url}\`` : ''} was denied: ${msg}\n\nQuestions? Please submit a STARS ticket.`,
+                }),
+              });
+              // Slack returns HTTP 200 even on failure, with ok:false and an error code
+              // in the body — check both so a bad token or DM failure isn't silent.
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok || !data.ok) {
+                core.warning(`Slack DM to requester failed: HTTP ${res.status}, error=${data.error || 'unknown'}`);
+              }
+            };
             const fail = async (msg) => {
-              await github.rest.issues.createComment({...context.repo, issue_number: context.issue.number, body: `❌ ${msg}`});
+              await github.rest.issues.createComment({...context.repo, issue_number: context.issue.number, body: `❌ ${msg}\n\nQuestions? Please submit a STARS ticket.`});
               await github.rest.issues.update({...context.repo, issue_number: context.issue.number, state: 'closed', state_reason: 'not_planned'});
+              await notifyRequester(msg);
               core.setFailed(msg);
             };
             if (!p) return fail('Upstream must be a https://github.com/owner/repo URL.');
@@ -70,15 +103,12 @@ jobs:
             const maintenance = maintMatch ? maintMatch[1].trim() : '';
             const durMatch = body.match(/### Expected duration\s+([\s\S]+?)(?:\n###|$)/);
             const duration = durMatch ? durMatch[1].trim() : '';
-            const metaMatch = body.match(/<!--\s*bot:slack_user_id=(\S+)\s*-->/);
-            const slackUserId = metaMatch ? metaMatch[1] : '';
             core.setOutput('owner', owner);
             core.setOutput('repo', repo);
             core.setOutput('reason', reason);
             core.setOutput('license', lic);
             core.setOutput('maintenance', maintenance);
             core.setOutput('duration', duration);
-            core.setOutput('slack_user_id', slackUserId);
 
       - name: Notify Slack — review pending
         if: success()
@@ -97,7 +127,7 @@ jobs:
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "{\"channel\":\"#github_administration\",\"text\":\"🔀 Fork request pending approval\n*Repo:* \`$UP_OWNER/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Issue:* $ISSUE_URL\"}"
+            --data "{\"channel\":\"CL7RQ41RB\",\"text\":\"🔀 Fork request pending approval\n*Repo:* \`$UP_OWNER/$UP_REPO\`\n*Requested by:* $REQUESTER\n*Issue:* $ISSUE_URL\"}"
           # Build the management notification text with actual newlines, then use jq to
           # safely serialize it — this handles quotes and newlines in user-supplied fields.
           MGMT_TEXT=$(printf '🔀 *New fork request requires approval*\n\n*Repo:* `%s/%s` → `spacetelescope/%s`\n*Requested by:* %s\n*License:* `%s` ✅\n*Reason:* %s' \
@@ -109,7 +139,7 @@ jobs:
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "$(jq -cn --arg channel "#github_management" --arg text "$MGMT_TEXT" '{channel: $channel, text: $text}')"
+            --data "$(jq -cn --arg channel "GKC85GTC4" --arg text "$MGMT_TEXT" '{channel: $channel, text: $text}')"
 
   fork:
     needs: validate
@@ -165,6 +195,7 @@ jobs:
           if [ -n "$APPROVAL_COMMENT" ]; then
             BODY=$(printf '%s\n\n> **Reviewer note:** %s' "$BODY" "$APPROVAL_COMMENT")
           fi
+          BODY=$(printf '%s\n\nQuestions? Please submit a STARS ticket.' "$BODY")
           gh issue comment ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY" \
             --body "$BODY"
           gh issue close ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY"
@@ -183,16 +214,16 @@ jobs:
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "{\"channel\":\"#github_administration\",\"text\":\"$MSG\"}"
+            --data "{\"channel\":\"CL7RQ41RB\",\"text\":\"$MSG\"}"
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "{\"channel\":\"#github_management\",\"text\":\"$MSG\"}"
+            --data "{\"channel\":\"GKC85GTC4\",\"text\":\"$MSG\"}"
           if [ -n "$SLACK_USER_ID" ]; then
             curl -s -X POST "https://slack.com/api/chat.postMessage" \
               -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
               -H "Content-type: application/json" \
-              --data "{\"channel\":\"$SLACK_USER_ID\",\"text\":\"✅ Your fork request for \`$UP_OWNER/$UP_REPO\` was approved! Fork created: https://github.com/$TARGET_ORG/$UP_REPO — you've been granted admin access. Note: GitHub Actions are disabled by default on the fork.\"}"
+              --data "{\"channel\":\"$SLACK_USER_ID\",\"text\":\"✅ Your fork request for \`$UP_OWNER/$UP_REPO\` was approved! Fork created: https://github.com/$TARGET_ORG/$UP_REPO — you've been granted admin access. Note: GitHub Actions are disabled by default on the fork.\n\nQuestions? Please submit a STARS ticket.\"}"
           fi
 
   notify-denied:
@@ -206,8 +237,9 @@ jobs:
           UP_OWNER: ${{ needs.validate.outputs.owner }}
           UP_REPO: ${{ needs.validate.outputs.repo }}
         run: |
+          BODY=$(printf '❌ This fork request was denied or encountered an error. No fork was created.\n\nQuestions? Please submit a STARS ticket.')
           gh issue comment ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY" \
-            --body "❌ This fork request was denied or encountered an error. No fork was created."
+            --body "$BODY"
           gh issue close ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY"
 
       - name: Notify Slack — fork denied
@@ -220,10 +252,10 @@ jobs:
           curl -s -X POST "https://slack.com/api/chat.postMessage" \
             -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
             -H "Content-type: application/json" \
-            --data "{\"channel\":\"#github_administration\",\"text\":\"❌ Fork request denied: \`$UP_OWNER/$UP_REPO\`. No fork was created.\"}"
+            --data "{\"channel\":\"CL7RQ41RB\",\"text\":\"❌ Fork request denied: \`$UP_OWNER/$UP_REPO\`. No fork was created.\"}"
           if [ -n "$SLACK_USER_ID" ]; then
             curl -s -X POST "https://slack.com/api/chat.postMessage" \
               -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
               -H "Content-type: application/json" \
-              --data "{\"channel\":\"$SLACK_USER_ID\",\"text\":\"❌ Your fork request for \`$UP_OWNER/$UP_REPO\` was denied. No fork was created. See the GitHub issue for details.\"}"
+              --data "{\"channel\":\"$SLACK_USER_ID\",\"text\":\"❌ Your fork request for \`$UP_OWNER/$UP_REPO\` was denied. No fork was created. See the GitHub issue for details.\n\nQuestions? Please submit a STARS ticket.\"}"
           fi
