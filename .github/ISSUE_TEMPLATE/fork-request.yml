@@ -1,0 +1,37 @@
+name: Fork request
+description: Request approval to fork an external repository into the org
+title: "Fork request: "
+labels: ["fork-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Org fork, not personal:** This creates a fork under the `spacetelescope` org and is intended for actively maintained projects. For personal exploration or one-off experiments, fork to your own GitHub account instead.
+  - type: input
+    id: upstream
+    attributes:
+      label: Upstream repository
+      description: Full URL, e.g. https://github.com/owner/repo
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Reason
+      description: Why does the spacetelescope org (not your personal account) need this fork?
+    validations:
+      required: true
+  - type: textarea
+    id: maintenance
+    attributes:
+      label: Maintenance plan
+      description: Who will own and maintain this fork? How and how often will it be kept in sync with upstream?
+    validations:
+      required: true
+  - type: input
+    id: duration
+    attributes:
+      label: Expected duration
+      description: "Short-term (describe the project), long-term, or indefinite?"
+    validations:
+      required: true
