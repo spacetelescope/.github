@@ -13,6 +13,7 @@ env:
   TARGET_ORG: spacetelescope
   LICENSE_ALLOWLIST: "mit,apache-2.0,bsd-2-clause,bsd-3-clause,isc"
   DENY_OWNERS: ""                            # comma-separated upstream owners to refuse
+  FORK_BOT_LOGIN: stsci-adm                  # GitHub account Commander's GITHUB_TOKEN authenticates as
 
 jobs:
   validate:
@@ -36,8 +37,12 @@ jobs:
           script: |
             const body = process.env.ISSUE_BODY || '';
             // Parsed up front so fail() can always DM the requester, no matter which
-            // check below trips first.
-            const metaMatch = body.match(/<!--\s*bot:slack_user_id=(\S+)\s*-->/);
+            // check below trips first. Only trust the embedded ID when the issue was
+            // actually created by Commander's own GitHub account — the issue template
+            // has free-text fields, so anyone opening an issue directly could otherwise
+            // stuff a fake hidden comment into Reason/Maintenance plan to redirect DMs.
+            const isFromBot = context.payload.issue.user.login === process.env.FORK_BOT_LOGIN;
+            const metaMatch = isFromBot ? body.match(/<!--\s*bot:slack_user_id=(\S+)\s*-->/) : null;
             const slackUserId = metaMatch ? metaMatch[1] : '';
             core.setOutput('slack_user_id', slackUserId);
 
