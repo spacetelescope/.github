@@ -14,6 +14,7 @@ env:
   LICENSE_ALLOWLIST: "mit,apache-2.0,bsd-2-clause,bsd-3-clause,isc"
   DENY_OWNERS: ""                            # comma-separated upstream owners to refuse
   FORK_BOT_LOGIN: stsci-adm                  # GitHub account Commander's GITHUB_TOKEN authenticates as
+  STARS_TICKET_URL: "https://stsci.service-now.com/stars?id=sc_cat_item&sys_id=3a0d22d3dbb63e8833b55dd5ce96196b"
 
 jobs:
   validate:
@@ -195,7 +196,7 @@ jobs:
           if [ -n "$APPROVAL_COMMENT" ]; then
             BODY=$(printf '%s\n\n> **Reviewer note:** %s' "$BODY" "$APPROVAL_COMMENT")
           fi
-          BODY=$(printf '%s\n\nQuestions? Please submit a STARS ticket.' "$BODY")
+          BODY=$(printf '%s\n\n📋 For the audit record, please submit this information via a STARS ticket for final approval: %s' "$BODY" "$STARS_TICKET_URL")
           gh issue comment ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY" \
             --body "$BODY"
           gh issue close ${{ github.event.issue.number }} --repo "$GITHUB_REPOSITORY"
@@ -223,7 +224,7 @@ jobs:
             curl -s -X POST "https://slack.com/api/chat.postMessage" \
               -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
               -H "Content-type: application/json" \
-              --data "{\"channel\":\"$SLACK_USER_ID\",\"text\":\"✅ Your fork request for \`$UP_OWNER/$UP_REPO\` was approved! Fork created: https://github.com/$TARGET_ORG/$UP_REPO — you've been granted admin access. Note: GitHub Actions are disabled by default on the fork.\n\nQuestions? Please submit a STARS ticket.\"}"
+              --data "{\"channel\":\"$SLACK_USER_ID\",\"text\":\"✅ Your fork request for \`$UP_OWNER/$UP_REPO\` was approved! Fork created: https://github.com/$TARGET_ORG/$UP_REPO — you've been granted admin access. Note: GitHub Actions are disabled by default on the fork.\n\n📋 For the audit record, please submit this information via a STARS ticket for final approval: $STARS_TICKET_URL\"}"
           fi
 
   notify-denied:
